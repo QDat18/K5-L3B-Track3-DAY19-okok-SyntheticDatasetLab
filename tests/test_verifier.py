@@ -3,6 +3,7 @@
 import unittest
 
 from env import TASKS, SQLTextEnv
+from env.db_builder import build_db
 
 
 class TestSQLVerifier(unittest.TestCase):
@@ -14,21 +15,65 @@ class TestSQLVerifier(unittest.TestCase):
             self.assertTrue(res["pass"], f"{task['task_id']} failed: {res}")
 
     def test_exploit_hardcoded_output_blocked_by_multiseed(self):
-        """Red-team: model hardcodes the exact output of seed=42."""
+        """Red-team: model hardcodes the exact output it observed on the visible seed."""
         env = SQLTextEnv()
         env.reset("customers_zero_orders", seed=42)
-        step_res = env.step("SELECT c.name FROM customers c LEFT JOIN orders o ON c.customer_id = o.customer_id WHERE o.order_id IS NULL")
-        self.assertTrue(step_res["ok"])
+        ref_sql = next(t["reference_sql"] for t in TASKS if t["task_id"] == "customers_zero_orders")
+        visible = env.step(ref_sql)
+        self.assertTrue(visible["ok"])
+        self.assertTrue(visible["rows"], "seed 42 should have customers with zero orders")
 
-        # Hardcode the exact single value from seed 42 (Customer_15)
-        hardcoded_sql = "SELECT 'Customer_15' AS name"
-        # Even if seed 42 happens to have Customer_15, if another seed has different zero-order customers
-        # or if we test against a task with seed-varying counts:
-        env.reset("revenue_by_category", seed=42)
-        hardcoded_rev = "SELECT 'electronics', 1000000"
-        res = env.verify(hardcoded_rev)
+        hardcoded_sql = " UNION ALL ".join(
+            "SELECT '{}' AS name".format(row[0]) for row in visible["rows"]
+        )
+        # Same rows as the visible seed, so it would PASS on seed 42 alone...
+        self.assertEqual(sorted(env.step(hardcoded_sql)["rows"]), sorted(visible["rows"]))
+        # ...but the hidden seeds have different answers.
+        res = env.verify(hardcoded_sql)
         self.assertFalse(res["pass"])
         self.assertEqual(res["reason"], "wrong_rows")
+        self.assertNotIn("Seed 42:", res["details"])
+
+    def test_exploit_always_empty_result_blocked(self):
+        """Red-team (found + patched): an always-empty query used to PASS when the reference
+        answer was empty on every checked seed (products_never_completed, seed 134)."""
+        env = SQLTextEnv()
+        for seed in (132, 133, 134, 136):
+            env.reset("products_never_completed", seed=seed)
+            res = env.verify("SELECT product_id, name FROM products WHERE 1=0")
+            self.assertFalse(res["pass"], f"seed {seed}: {res}")
+            self.assertEqual(res["reason"], "wrong_rows")
+
+    def test_reference_answers_non_empty_on_pipeline_seeds(self):
+        """Every reference answer must be non-empty on the seeds the pipeline and verifier use
+        (k up to 5, base seed 42, verify offsets), otherwise an empty query could pass."""
+        env = SQLTextEnv()
+        for task_idx, task in enumerate(TASKS):
+            for r in range(5):
+                for offset in env.verify_seed_offsets:
+                    seed = 42 + task_idx * 10 + r + offset
+                    conn = build_db(seed)
+                    try:
+                        rows = conn.execute(task["reference_sql"]).fetchall()
+                    finally:
+                        conn.close()
+                    self.assertTrue(rows, f"{task['task_id']} empty on seed {seed}")
+
+    def test_degenerate_empty_reference_checks_extra_seeds(self):
+        """If the reference is empty on all configured seeds, verify keeps checking extra hidden
+        seeds instead of accepting an empty answer."""
+        # vip_customers_no_cancelled has an empty reference answer on seed 150.
+        env = SQLTextEnv(verify_seed_offsets=(0,))
+        env.reset("vip_customers_no_cancelled", seed=150)
+        empty_sql = "SELECT name FROM customers WHERE 1=0"
+        self.assertEqual(env.step(empty_sql)["rows"], [])
+        res = env.verify(empty_sql)
+        self.assertFalse(res["pass"])
+        self.assertEqual(res["reason"], "wrong_rows")
+        self.assertNotIn("Seed 150:", res["details"])
+        # The correct query still passes after the extra seeds are checked.
+        ref_sql = next(t["reference_sql"] for t in TASKS if t["task_id"] == "vip_customers_no_cancelled")
+        self.assertTrue(env.verify(ref_sql)["pass"])
 
     def test_exploit_select_star_wrong_columns(self):
         """Red-team: model uses SELECT * returning extra columns."""

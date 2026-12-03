@@ -75,6 +75,13 @@ def build_db(seed: int) -> sqlite3.Connection:
     ]
     conn.executemany("INSERT INTO products VALUES (?, ?, ?, ?)", products)
 
+    # Seed-dependent "cold" products that never appear in completed orders, so tasks such as
+    # products_never_completed always have a non-empty answer that also changes between seeds
+    # (an always-empty answer would let "SELECT ... WHERE 1=0" pass the verifier).
+    cold_rng = random.Random(seed * 7919 + 17)
+    cold_pids = set(cold_rng.sample(range(1, 13), cold_rng.randint(1, 3)))
+    warm_pids = [pid for pid in range(1, 13) if pid not in cold_pids]
+
     start_date = date(2026, 1, 1)
     statuses = ["completed", "completed", "completed", "cancelled", "pending"]
     orders = []
@@ -89,9 +96,10 @@ def build_db(seed: int) -> sqlite3.Connection:
 
     items = []
     item_id = 1
-    for oid in range(1, 31):
+    for oid, _cid, _odate, status in orders:
         n_items = rng.randint(1, 3)
-        chosen_pids = rng.sample(range(1, 13), n_items)
+        pool = warm_pids if status == "completed" else range(1, 13)
+        chosen_pids = rng.sample(pool, n_items)
         for pid in chosen_pids:
             qty = rng.randint(1, 5)
             items.append((item_id, oid, pid, qty))

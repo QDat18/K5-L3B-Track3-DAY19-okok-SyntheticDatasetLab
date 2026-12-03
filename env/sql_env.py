@@ -13,6 +13,8 @@ FORBIDDEN_KEYWORDS = re.compile(
     re.IGNORECASE,
 )
 
+EXTRA_SEED_OFFSET_BASE = 10_000
+
 
 def _strip_sql_markdown(sql: str) -> str:
     """Extract raw SQL if wrapped in markdown code fences."""
@@ -50,8 +52,14 @@ def _run_query(conn: sqlite3.Connection, sql: str) -> Tuple[bool, List[str], Lis
 class SQLTextEnv:
     """Environment for Text-to-SQL with multi-step error feedback and multi-seed verification."""
 
-    def __init__(self, max_attempts: int = 3, verify_seed_offsets: Tuple[int, ...] = (0, 1000, 2000)):
+    def __init__(
+        self,
+        max_attempts: int = 3,
+        verify_seed_offsets: Tuple[int, ...] = (0, 1000, 2000),
+        max_extra_seeds: int = 5,
+    ):
         self.max_attempts = max_attempts
+        self.max_extra_seeds = max_extra_seeds
         self.verify_seed_offsets = verify_seed_offsets
         self._tasks_by_id = {t["task_id"]: t for t in TASKS}
         self._current_task: Optional[Dict[str, Any]] = None
@@ -122,13 +130,18 @@ class SQLTextEnv:
         ref_sql = self._current_task["reference_sql"].strip()
         ordered = self._current_task["ordered"]
 
-        for offset in self.verify_seed_offsets:
+        offsets = list(self.verify_seed_offsets)
+        checked = 0
+        saw_non_empty_ref = False
+        while offsets:
+            offset = offsets.pop(0)
             check_seed = self._seed + offset
             conn = build_db(check_seed)
             try:
                 ref_ok, ref_cols, ref_rows, ref_err = _run_query(conn, ref_sql)
                 if not ref_ok:
                     raise RuntimeError(f"Reference SQL failed on seed {check_seed}: {ref_err}")
+                saw_non_empty_ref = saw_non_empty_ref or bool(ref_rows)
 
                 cand_ok, cand_cols, cand_rows, cand_err = _run_query(conn, sql)
                 if not cand_ok:
@@ -161,10 +174,23 @@ class SQLTextEnv:
                         }
             finally:
                 conn.close()
+            checked += 1
+
+            # Guard against degenerate checks: if every seed so far had an empty reference answer,
+            # an always-empty query (e.g. "... WHERE 1=0") would match. Keep checking extra hidden
+            # seeds until at least one non-empty reference result has been compared.
+            if not offsets and not saw_non_empty_ref:
+                if checked >= len(self.verify_seed_offsets) + self.max_extra_seeds:
+                    return {
+                        "pass": False,
+                        "reason": "degenerate_reference_empty",
+                        "details": f"Reference result empty on all {checked} checked seeds.",
+                    }
+                offsets.append(EXTRA_SEED_OFFSET_BASE + checked * 1000)
 
         return {
             "pass": True,
             "reason": "pass",
-            "details": f"Matched reference on {len(self.verify_seed_offsets)} seeds.",
+            "details": f"Matched reference on {checked} seeds.",
         }
 
