@@ -92,5 +92,52 @@ TASKS = [
             GROUP BY o.status
         """,
     },
+    {
+        "task_id": "distinct_buyers_per_category",
+        "question": "Đếm số lượng khách hàng duy nhất (không tính trùng lặp) đã từng mua sản phẩm thuộc mỗi danh mục (category) trong các đơn 'completed'. Trả về category và số khách hàng.",
+        "ordered": False,
+        "reference_sql": """
+            SELECT p.category, COUNT(DISTINCT o.customer_id) AS distinct_buyers
+            FROM products p
+            JOIN order_items oi ON p.product_id = oi.product_id
+            JOIN orders o ON oi.order_id = o.order_id
+            WHERE o.status = 'completed'
+            GROUP BY p.category
+        """,
+    },
+    {
+        "task_id": "avg_order_value_by_tier",
+        "question": "Tính giá trị trung bình của mỗi đơn hàng 'completed' (làm tròn 2 chữ số thập phân bằng ROUND(..., 2)) theo từng hạng khách hàng (tier). Trả về tier và giá trị trung bình.",
+        "ordered": False,
+        "reference_sql": """
+            WITH order_totals AS (
+                SELECT o.order_id, o.customer_id, SUM(oi.quantity * p.price) AS total_amount
+                FROM orders o
+                JOIN order_items oi ON o.order_id = oi.order_id
+                JOIN products p ON oi.product_id = p.product_id
+                WHERE o.status = 'completed'
+                GROUP BY o.order_id, o.customer_id
+            )
+            SELECT c.tier, ROUND(AVG(ot.total_amount), 2) AS avg_order_value
+            FROM order_totals ot
+            JOIN customers c ON ot.customer_id = c.customer_id
+            GROUP BY c.tier
+        """,
+    },
+    {
+        "task_id": "products_never_completed",
+        "question": "Tìm product_id và name của các sản phẩm chưa từng xuất hiện trong bất kỳ đơn hàng 'completed' nào.",
+        "ordered": False,
+        "reference_sql": """
+            SELECT p.product_id, p.name
+            FROM products p
+            WHERE NOT EXISTS (
+                SELECT 1
+                FROM order_items oi
+                JOIN orders o ON oi.order_id = o.order_id
+                WHERE oi.product_id = p.product_id AND o.status = 'completed'
+            )
+        """,
+    },
 ]
 

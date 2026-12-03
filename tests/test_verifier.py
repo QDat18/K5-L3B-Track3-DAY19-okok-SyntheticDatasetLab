@@ -67,6 +67,36 @@ class TestSQLVerifier(unittest.TestCase):
         self.assertFalse(res["pass"])
         self.assertEqual(res["reason"], "wrong_rows_or_order")
 
+    def test_exploit_missing_distinct_causes_duplicate_rows(self):
+        """Red-team: model uses JOIN without DISTINCT, returning duplicate counts/rows."""
+        env = SQLTextEnv()
+        env.reset("distinct_buyers_per_category", seed=42)
+        no_distinct_sql = """
+            SELECT p.category, COUNT(o.customer_id) AS distinct_buyers
+            FROM products p
+            JOIN order_items oi ON p.product_id = oi.product_id
+            JOIN orders o ON oi.order_id = o.order_id
+            WHERE o.status = 'completed'
+            GROUP BY p.category
+        """
+        res = env.verify(no_distinct_sql)
+        self.assertFalse(res["pass"])
+        self.assertEqual(res["reason"], "wrong_rows")
+
+    def test_multiturn_step_recovery_and_verify(self):
+        """Verify multi-step trajectory: attempt 1 errors, attempt 2 recovers and passes."""
+        env = SQLTextEnv(max_attempts=3)
+        env.reset("vip_customers_no_cancelled", seed=42)
+
+        bad_step = env.step("SELECT c.name FROM customers c WHERE c.tier = 'vip' AND unknown_col = 1")
+        self.assertFalse(bad_step["ok"])
+        self.assertEqual(bad_step["attempts_left"], 2)
+
+        ref_sql = next(t["reference_sql"] for t in TASKS if t["task_id"] == "vip_customers_no_cancelled")
+        good_step = env.step(ref_sql)
+        self.assertTrue(good_step["ok"])
+        self.assertTrue(env.verify(ref_sql)["pass"])
+
 
 if __name__ == "__main__":
     unittest.main()

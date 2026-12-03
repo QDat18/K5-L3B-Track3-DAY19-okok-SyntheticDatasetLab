@@ -42,13 +42,13 @@ Phần 1 (Environment, Verifier & thử lừa verifier). Phụ trách thư mục
 - Thiết kế bộ câu hỏi SQL đa bảng (`customers`, `orders`, `products`, `order_items`) có độ khó trung bình (JOIN, GROUP BY, HAVING, NULL, lọc ngày) và chuẩn hóa interface cố định (`reset(seed)`, `step(sql)`, `verify() -> {pass, reason}`) để Phần 2 gọi độc lập.
 - Viết reference SQL chuẩn cho từng task để kiểm tra dữ liệu sinh theo seed chắc chắn giải được.
 - Xây dựng verifier chạy SQLite read-only trên nhiều seed DB (kể cả seed ẩn), kiểm tra số cột, tập kết quả, thứ tự (nếu yêu cầu) và trả `PASS`/`FAIL` kèm lý do (`syntax_error`, `wrong_columns`, `wrong_rows`, `unsafe_query`).
-- Thực hiện ca thử lừa verifier (ví dụ: hardcode `SELECT` giá trị mẫu, `SELECT *` dư cột, thiếu `DISTINCT`), ghi lại kết quả và cách vá.
-- *(Nếu dùng AI coding assistant, ghi một dòng xác nhận tại đây và trong README).*
+- Thực hiện 4 ca thử lừa verifier (hardcode output `seed=42`, `SELECT *` dư cột, thiếu `DISTINCT`, `DROP TABLE`/multi-statement, bỏ `ORDER BY`) trong `tests/test_verifier.py` — tất cả đều bị verifier chặn đúng lý do.
+- Có sử dụng AI coding assistant hỗ trợ tạo khung code và test case cho Phần 1.
 
 ### Bằng chứng
 
-- Đường dẫn file / mã commit: *(điền sau khi hoàn thành Phần 1)*
-- Lệnh chạy kiểm thử verifier & ca thử lừa: *(điền lệnh chạy `test_verifier` để người khác tái lập được)*
+- Đường dẫn file: `env/db_builder.py`, `env/tasks.py` (10 tasks), `env/sql_env.py`, `tests/test_verifier.py` (7 test cases).
+- Lệnh chạy kiểm thử verifier & ca thử lừa: `python -m unittest discover -s tests -v` (kết quả: `Ran 7 tests in 0.042s — OK`).
 
 ## DoAnhThu-2A202603815
 
