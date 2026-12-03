@@ -176,9 +176,7 @@ class SQLTextEnv:
                 conn.close()
             checked += 1
 
-            # Guard against degenerate checks: if every seed so far had an empty reference answer,
-            # an always-empty query (e.g. "... WHERE 1=0") would match. Keep checking extra hidden
-            # seeds until at least one non-empty reference result has been compared.
+
             if not offsets and not saw_non_empty_ref:
                 if checked >= len(self.verify_seed_offsets) + self.max_extra_seeds:
                     return {
