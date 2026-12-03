@@ -4,6 +4,8 @@ import argparse
 import json
 import os
 import random
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Callable, Dict, List
@@ -17,14 +19,15 @@ def call_openai_compatible(messages: List[Dict[str, str]]) -> str:
     api_key = os.environ.get("OPENAI_API_KEY", "ollama")
     model = os.environ.get("MODEL_NAME", "qwen2.5:3b")
 
-    payload = json.dumps(
-        {
-            "model": model,
-            "messages": messages,
-            "temperature": 0.7,
-            "max_tokens": 350,
-        }
-    ).encode("utf-8")
+    body = {
+        "model": model,
+        "messages": messages,
+        "temperature": 0.7,
+        "max_tokens": int(os.environ.get("MAX_TOKENS", "350")),
+    }
+    if os.environ.get("REASONING_EFFORT"):
+        body["reasoning_effort"] = os.environ["REASONING_EFFORT"]
+    payload = json.dumps(body).encode("utf-8")
 
     req = urllib.request.Request(
         f"{base_url}/chat/completions",
@@ -32,12 +35,24 @@ def call_openai_compatible(messages: List[Dict[str, str]]) -> str:
         headers={
             "Content-Type": "application/json",
             "Authorization": f"Bearer {api_key}",
+            "User-Agent": "lab19-sql-pipeline/1.0",
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    return data["choices"][0]["message"]["content"]
+    for attempt in range(6):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            return data["choices"][0]["message"].get("content") or ""
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (429, 500, 502, 503) or attempt == 5:
+                body = exc.read().decode("utf-8", errors="replace")[:300]
+                raise RuntimeError(f"API error HTTP {exc.code}: {body}") from exc
+            retry_after = exc.headers.get("retry-after")
+            wait = float(retry_after) if retry_after else 5.0 * (attempt + 1)
+            print(f"  HTTP {exc.code}, retrying in {wait:.0f}s...")
+            time.sleep(wait)
+    raise RuntimeError("unreachable")
 
 
 def make_mock_model(seed: int) -> Callable[[List[Dict[str, str]], Dict], str]:
