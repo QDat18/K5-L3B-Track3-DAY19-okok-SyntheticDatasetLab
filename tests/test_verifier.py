@@ -128,6 +128,43 @@ class TestSQLVerifier(unittest.TestCase):
         self.assertFalse(res["pass"])
         self.assertEqual(res["reason"], "wrong_rows")
 
+    def test_common_traps_on_hard_tasks_fail(self):
+        """Typical plausible-but-wrong SQL on the harder tasks must be rejected."""
+        traps = {
+            # integer division: 100 * cancelled / total truncates
+            "cancel_rate_by_city": (
+                "SELECT c.city, ROUND(100 * SUM(CASE WHEN o.status = 'cancelled' THEN 1 ELSE 0 END) / COUNT(*), 2) "
+                "FROM customers c JOIN orders o ON c.customer_id = o.customer_id GROUP BY c.city",
+                "wrong_rows",
+            ),
+            # "has a completed order" instead of "all orders completed"
+            "customers_only_completed_orders": (
+                "SELECT DISTINCT c.name FROM customers c JOIN orders o ON c.customer_id = o.customer_id "
+                "WHERE o.status = 'completed'",
+                "wrong_rows",
+            ),
+            # counts items instead of distinct categories per order
+            "multi_category_orders_by_status": (
+                "SELECT o.status, COUNT(*) FROM orders o JOIN order_items oi ON o.order_id = oi.order_id "
+                "GROUP BY o.status HAVING COUNT(*) >= 2",
+                "wrong_rows",
+            ),
+            # bare-column MAX per city ignores the completed filter and tie-break
+            "top_spender_per_city": (
+                "SELECT c.city, c.name, MAX(t) FROM (SELECT o.customer_id, SUM(oi.quantity * p.price) t "
+                "FROM orders o JOIN order_items oi ON o.order_id = oi.order_id "
+                "JOIN products p ON p.product_id = oi.product_id GROUP BY o.customer_id) x "
+                "JOIN customers c ON c.customer_id = x.customer_id GROUP BY c.city ORDER BY c.city",
+                "wrong_rows_or_order",
+            ),
+        }
+        env = SQLTextEnv()
+        for task_id, (sql, reason) in traps.items():
+            env.reset(task_id, seed=42)
+            res = env.verify(sql)
+            self.assertFalse(res["pass"], task_id)
+            self.assertEqual(res["reason"], reason, task_id)
+
     def test_multiturn_step_recovery_and_verify(self):
         """Verify multi-step trajectory: attempt 1 errors, attempt 2 recovers and passes."""
         env = SQLTextEnv(max_attempts=3)

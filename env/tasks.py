@@ -139,5 +139,93 @@ TASKS = [
             )
         """,
     },
+    # --- Harder tasks: natural-language questions without formula hints, each with a common trap ---
+    {
+        # Trap: integer division (cancelled / total = 0 in SQLite) and forgetting to round.
+        "task_id": "cancel_rate_by_city",
+        "question": "Với mỗi thành phố, tỉ lệ phần trăm đơn hàng bị hủy trên tổng số đơn hàng của khách ở thành phố đó là bao nhiêu? Làm tròn 2 chữ số thập phân. Trả về thành phố và tỉ lệ.",
+        "ordered": False,
+        "reference_sql": """
+            SELECT c.city,
+                   ROUND(100.0 * SUM(CASE WHEN o.status = 'cancelled' THEN 1 ELSE 0 END) / COUNT(*), 2) AS cancel_rate
+            FROM customers c
+            JOIN orders o ON c.customer_id = o.customer_id
+            GROUP BY c.city
+        """,
+    },
+    {
+        # Trap: ties between customers, cities with no completed orders, returning several rows per city.
+        "task_id": "top_spender_per_city",
+        "question": "Ở mỗi thành phố, khách hàng nào chi tiêu nhiều nhất (chỉ tính đơn đã hoàn thành)? Nếu bằng nhau thì chọn khách có customer_id nhỏ hơn. Trả về thành phố, tên khách và số tiền, sắp xếp theo tên thành phố.",
+        "ordered": True,
+        "reference_sql": """
+            WITH spend AS (
+                SELECT c.city, c.customer_id, c.name, SUM(oi.quantity * p.price) AS total_spent
+                FROM customers c
+                JOIN orders o ON c.customer_id = o.customer_id
+                JOIN order_items oi ON o.order_id = oi.order_id
+                JOIN products p ON oi.product_id = p.product_id
+                WHERE o.status = 'completed'
+                GROUP BY c.city, c.customer_id, c.name
+            ),
+            ranked AS (
+                SELECT city, name, total_spent,
+                       ROW_NUMBER() OVER (PARTITION BY city ORDER BY total_spent DESC, customer_id ASC) AS rn
+                FROM spend
+            )
+            SELECT city, name, total_spent
+            FROM ranked
+            WHERE rn = 1
+            ORDER BY city
+        """,
+    },
+    {
+        # Trap: month formatting, running total, ordering.
+        "task_id": "monthly_revenue_running_total",
+        "question": "Doanh thu từ các đơn đã hoàn thành theo từng tháng (dạng 'YYYY-MM') là bao nhiêu, và doanh thu cộng dồn từ đầu năm đến hết tháng đó? Trả về tháng, doanh thu tháng, doanh thu cộng dồn, sắp xếp theo tháng tăng dần.",
+        "ordered": True,
+        "reference_sql": """
+            WITH monthly AS (
+                SELECT strftime('%Y-%m', o.order_date) AS month, SUM(oi.quantity * p.price) AS revenue
+                FROM orders o
+                JOIN order_items oi ON o.order_id = oi.order_id
+                JOIN products p ON oi.product_id = p.product_id
+                WHERE o.status = 'completed'
+                GROUP BY month
+            )
+            SELECT month, revenue, SUM(revenue) OVER (ORDER BY month) AS running_total
+            FROM monthly
+            ORDER BY month
+        """,
+    },
+    {
+        # Trap: "all orders completed" (not "has a completed order"); customers with no orders must be excluded.
+        "task_id": "customers_only_completed_orders",
+        "question": "Những khách hàng nào đã đặt hàng và mọi đơn hàng của họ đều đã hoàn thành? Trả về tên khách hàng.",
+        "ordered": False,
+        "reference_sql": """
+            SELECT c.name
+            FROM customers c
+            JOIN orders o ON c.customer_id = o.customer_id
+            GROUP BY c.customer_id, c.name
+            HAVING SUM(CASE WHEN o.status <> 'completed' THEN 1 ELSE 0 END) = 0
+        """,
+    },
+    {
+        # Trap: counting distinct categories per order, then counting orders (two-level aggregation).
+        "task_id": "multi_category_orders_by_status",
+        "question": "Có bao nhiêu đơn hàng chứa sản phẩm thuộc từ 2 danh mục trở lên, tính riêng theo từng trạng thái đơn? Trả về trạng thái và số đơn.",
+        "ordered": False,
+        "reference_sql": """
+            SELECT o.status, COUNT(*) AS order_count
+            FROM orders o
+            WHERE (
+                SELECT COUNT(DISTINCT p.category)
+                FROM order_items oi
+                JOIN products p ON oi.product_id = p.product_id
+                WHERE oi.order_id = o.order_id
+            ) >= 2
+            GROUP BY o.status
+        """,
+    },
 ]
-
