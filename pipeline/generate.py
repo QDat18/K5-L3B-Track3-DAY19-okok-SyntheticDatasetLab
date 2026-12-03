@@ -57,7 +57,7 @@ def make_mock_model(seed: int) -> Callable[[List[Dict[str, str]], Dict], str]:
     return _mock
 
 
-def run_episode(env: SQLTextEnv, task: Dict, seed: int, model_fn: Callable) -> Dict:
+def run_episode(env: SQLTextEnv, task: Dict, seed: int, model_fn: Callable, model_name: str = "") -> Dict:
     obs = env.reset(task["task_id"], seed=seed)
     messages = [
         {
@@ -97,6 +97,7 @@ def run_episode(env: SQLTextEnv, task: Dict, seed: int, model_fn: Callable) -> D
     verdict = env.verify(final_sql)
     return {
         "task_id": task["task_id"],
+        "model": model_name,
         "seed": seed,
         "question": obs["question"],
         "final_sql": final_sql,
@@ -122,14 +123,16 @@ def main():
     if args.mock:
         mock_fn = make_mock_model(args.seed)
         model_fn = mock_fn
+        model_name = "mock"
     else:
+        model_name = os.environ.get("MODEL_NAME", "qwen2.5:3b")
         model_fn = lambda msgs, _task: call_openai_compatible(msgs)
 
     all_runs = []
     for task_idx, task in enumerate(TASKS):
         for r in range(args.k):
             run_seed = args.seed + task_idx * 10 + r
-            record = run_episode(env, task, seed=run_seed, model_fn=model_fn)
+            record = run_episode(env, task, seed=run_seed, model_fn=model_fn, model_name=model_name)
             all_runs.append(record)
 
     passed = [r for r in all_runs if r["pass"]]
@@ -144,6 +147,7 @@ def main():
     _write_jsonl(out_dir / "dataset_pass.jsonl", passed)
     _write_jsonl(out_dir / "rejected_samples.jsonl", rejected)
 
+    print(f"Model: {model_name}")
     print(f"Generated: {len(all_runs)} | PASS (kept): {len(passed)} | FAIL (rejected): {len(rejected)}")
 
 

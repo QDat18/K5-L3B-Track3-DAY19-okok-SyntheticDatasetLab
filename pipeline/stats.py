@@ -21,6 +21,8 @@ def main():
     failed = total - passed
     reasons = Counter(r["reason"] for r in rows if not r["pass"])
 
+    models = Counter(r.get("model") or "unknown" for r in rows)
+    print(f"Model(s)   : {', '.join(f'{m} ({c})' for m, c in models.most_common())}")
     print(f"Total runs : {total}")
     print(f"PASS (kept): {passed} ({(passed / total * 100) if total else 0:.1f}%)")
     print(f"FAIL       : {failed} ({(failed / total * 100) if total else 0:.1f}%)")
